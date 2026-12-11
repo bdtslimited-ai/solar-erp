@@ -1,9 +1,11 @@
 
 import { Router } from "express";
+import { randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/requireAuth.js";
+import { sendWelcomeEmail } from "../services/email.js";
 import {
   generateSessionToken,
   getSessionExpiry,
@@ -27,7 +29,10 @@ const registerSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) =>
     value.toLowerCase(),
   ),
-  password: z.string().min(12).max(72),
+  password: z.string().min(6).max(72),
+  privacyAccepted: z.literal(true),
+  termsAccepted: z.literal(true),
+  policyVersion: z.string().min(1).max(40),
   slug: z
     .string()
     .trim()
@@ -78,7 +83,7 @@ router.post("/register", async (req, res, next) => {
       return;
     }
 
-    const { companyName, name, email, password, slug } = parsed.data;
+    const { companyName, name, email, password, slug, policyVersion } = parsed.data;
 
     const existingTenant = await prisma.tenant.findUnique({
       where: { slug },
@@ -113,6 +118,10 @@ router.post("/register", async (req, res, next) => {
           email,
           passwordHash,
           role: "OWNER",
+          policyVersion,
+          policyAcceptedAt: new Date(),
+          termsVersion: policyVersion,
+          termsAcceptedAt: new Date(),
         },
         select: {
           id: true,
@@ -137,9 +146,17 @@ router.post("/register", async (req, res, next) => {
 
     setSessionCookie(res, token, expiresAt);
 
+    let welcomeEmailSent = false;
+    try {
+      welcomeEmailSent = await sendWelcomeEmail(result.user.email, result.user.name, result.tenant.name);
+    } catch {
+      console.error("Welcome email could not be delivered");
+    }
+
     res.status(201).json({
       success: true,
       message: "Company account created successfully",
+      welcomeEmailSent,
       user: result.user,
       tenant: {
         id: result.tenant.id,
@@ -237,6 +254,131 @@ router.post("/login", async (req, res, next) => {
       },
     });
   } catch (error) {
+    next(error);
+  }
+});
+
+const firebaseLoginSchema = z.object({
+  idToken: z.string().min(20),
+  tenantSlug: loginSchema.shape.tenantSlug,
+});
+
+router.post("/firebase-login", async (req, res, next) => {
+  try {
+    const parsed = firebaseLoginSchema.safeParse(req.body);
+    const apiKey = process.env.FIREBASE_API_KEY;
+    if (!parsed.success || !apiKey) {
+      res.status(parsed.success ? 503 : 400).json({ success: false, message: parsed.success ? "Firebase sign-in is not configured on this server" : "Invalid Firebase login details" });
+      return;
+    }
+
+    const verification = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idToken: parsed.data.idToken }),
+    });
+    const identity = await verification.json() as { users?: Array<{ email?: string; emailVerified?: boolean; disabled?: boolean }> };
+    const firebaseUser = identity.users?.[0];
+    if (!verification.ok || !firebaseUser?.email || firebaseUser.disabled) {
+      res.status(401).json({ success: false, message: "Firebase sign-in token is invalid or expired" });
+      return;
+    }
+
+    const user = await prisma.user.findFirst({
+      where: { email: firebaseUser.email.toLowerCase(), tenant: { slug: parsed.data.tenantSlug }, isActive: true },
+      select: { id: true, tenantId: true, name: true, email: true, role: true },
+    });
+    if (!user) {
+      res.status(401).json({ success: false, message: "No active company account matches this email and company URL" });
+      return;
+    }
+
+    const token = generateSessionToken();
+    const expiresAt = getSessionExpiry();
+    await prisma.session.create({ data: { userId: user.id, tokenHash: hashSessionToken(token), expiresAt } });
+    setSessionCookie(res, token, expiresAt);
+    res.status(200).json({ success: true, message: "Login successful", user });
+  } catch (error) {
+    next(error);
+  }
+});
+
+const firebaseRegisterSchema = z.object({
+  idToken: z.string().min(20),
+  companyName: registerSchema.shape.companyName,
+  name: registerSchema.shape.name,
+  slug: registerSchema.shape.slug,
+  privacyAccepted: z.literal(true),
+  termsAccepted: z.literal(true),
+  policyVersion: registerSchema.shape.policyVersion,
+});
+
+router.post("/firebase-register", async (req, res, next) => {
+  try {
+    const parsed = firebaseRegisterSchema.safeParse(req.body);
+    const apiKey = process.env.FIREBASE_API_KEY;
+    if (!parsed.success || !apiKey) {
+      res.status(parsed.success ? 503 : 400).json({ success: false, message: parsed.success ? "Firebase sign-in is not configured on this server" : "Invalid registration details" });
+      return;
+    }
+    const verification = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idToken: parsed.data.idToken }),
+    });
+    const identity = await verification.json() as { users?: Array<{ email?: string; emailVerified?: boolean; disabled?: boolean }> };
+    const firebaseUser = identity.users?.[0];
+    if (!verification.ok || !firebaseUser?.email || firebaseUser.disabled) {
+      res.status(401).json({ success: false, message: "Google sign-in token is invalid or expired" });
+      return;
+    }
+    const { companyName, name, slug, policyVersion } = parsed.data;
+    const existingTenant = await prisma.tenant.findUnique({ where: { slug }, select: { id: true } });
+    if (existingTenant) {
+      res.status(409).json({ success: false, message: "This company URL is already registered" });
+      return;
+    }
+
+    const token = generateSessionToken();
+    const expiresAt = getSessionExpiry();
+    const result = await prisma.$transaction(async (tx) => {
+      const tenant = await tx.tenant.create({ data: { name: companyName, slug } });
+      const user = await tx.user.create({
+        data: {
+          tenantId: tenant.id,
+          name,
+          email: firebaseUser.email!.toLowerCase(),
+          passwordHash: await bcrypt.hash(randomBytes(32).toString("hex"), 12),
+          role: "OWNER",
+          policyVersion,
+          policyAcceptedAt: new Date(),
+          termsVersion: policyVersion,
+          termsAcceptedAt: new Date(),
+        },
+        select: { id: true, name: true, email: true, role: true, tenantId: true },
+      });
+      await tx.session.create({ data: { userId: user.id, tokenHash: hashSessionToken(token), expiresAt } });
+      return { tenant, user };
+    });
+    setSessionCookie(res, token, expiresAt);
+    let welcomeEmailSent = false;
+    try {
+      welcomeEmailSent = await sendWelcomeEmail(result.user.email, result.user.name, result.tenant.name);
+    } catch {
+      console.error("Welcome email could not be delivered");
+    }
+    res.status(201).json({
+      success: true,
+      message: "Company account created successfully",
+      welcomeEmailSent,
+      user: result.user,
+      tenant: { id: result.tenant.id, name: result.tenant.name, slug: result.tenant.slug },
+    });
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
+      res.status(409).json({ success: false, message: "This company URL or email is already registered" });
+      return;
+    }
     next(error);
   }
 });

@@ -1,15 +1,7 @@
-<<<<<<< HEAD
-.env
-.env.*
-!.env.example
 node_modules/
 dist/
-=======
-﻿node_modules/
-dist/
+src/generated/prisma/
+storage/
 .env
 .env.*
 !.env.example
-
-/src/generated/prisma
->>>>>>> e1a71da (initial commit)

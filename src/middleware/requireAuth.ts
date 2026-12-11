@@ -9,7 +9,8 @@ declare global {
       auth?: {
         userId: string;
         tenantId: string;
-        role: "OWNER" | "ADMIN" | "SALES" | "STAFF";
+        role: string;
+        customerId: string | null;
         sessionId: string;
       };
     }
@@ -41,6 +42,7 @@ export async function requireAuth(
           select: {
             id: true,
             tenantId: true,
+            customerId: true,
             role: true,
             isActive: true,
           },
@@ -71,6 +73,7 @@ export async function requireAuth(
       userId: session.user.id,
       tenantId: session.user.tenantId,
       role: session.user.role,
+      customerId: session.user.customerId,
       sessionId: session.id,
     };
 

@@ -11,16 +11,113 @@ enum UserRole {
   OWNER
   ADMIN
   SALES
+  SURVEYOR
+  DESIGNER
+  PURCHASE
+  STORE
+  INSTALLER
+  PROJECT_MANAGER
+  ACCOUNTS
+  SERVICE
+  CUSTOMER
   STAFF
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  PROPOSAL
+  WON
+  LOST
+}
+
+enum LeadTemperature {
+  COLD
+  WARM
+  HOT
+}
+
+enum ProjectStatus {
+  PLANNED
+  SURVEY
+  PROCUREMENT
+  INSTALLATION
+  COMMISSIONING
+  COMPLETED
+  ON_HOLD
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PART_PAID
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+enum TicketStatus {
+  OPEN
+  ASSIGNED
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
 }
 
 model Tenant {
   id        String   @id @default(cuid())
   name      String
   slug      String   @unique
+  legalName String?
+  gstin     String?
+  phone     String?
+  email     String?
+  address   String?  @db.Text
+  logoUrl   String? @db.Text
+  onboardingCompleted Boolean @default(false)
   users     User[]
+  branches  Branch[]
+  leads     Lead[]
+  customers Customer[]
+  surveys   SiteSurvey[]
+  products  Product[]
+  quotations Quotation[]
+  projects  Project[]
+  vendors   Vendor[]
+  purchaseOrders PurchaseOrder[]
+  warehouses Warehouse[]
+  invoices  Invoice[]
+  expenses Expense[]
+  tickets   ServiceTicket[]
+  rolePermissions RolePermission[]
+  auditLogs AuditLog[]
+  amcContracts AmcContract[]
+  warrantyClaims WarrantyClaim[]
+  netMeteringApplications NetMeteringApplication[]
+  inventoryTransactions InventoryTransaction[]
+  notifications Notification[]
+  rfqs RequestForQuote[]
+  documents Document[]
+  refunds Refund[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+model Branch {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  code      String
+  address   String?
+  phone     String?
+  isActive  Boolean  @default(true)
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
 }
 
 model User {
@@ -31,10 +128,17 @@ model User {
   passwordHash String
   role         UserRole  @default(STAFF)
   isActive     Boolean   @default(true)
+  policyVersion String?  @db.VarChar(40)
+  policyAcceptedAt DateTime?
+  termsVersion String?   @db.VarChar(40)
+  termsAcceptedAt DateTime?
+  customerId   String?
   tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  customer     Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
   sessions     Session[]
+  notifications Notification[]
 
   @@unique([tenantId, email])
   @@index([tenantId])
@@ -51,4 +155,675 @@ model Session {
 
   @@index([userId])
   @@index([expiresAt])
+}
+
+model RolePermission {
+  id        String   @id @default(cuid())
+  tenantId  String
+  role      UserRole
+  module    String
+  action    String
+  granted   Boolean  @default(false)
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, role, module, action])
+  @@index([tenantId, role])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  tenantId  String
+  userId    String?
+  action    String
+  module    String
+  recordId  String?
+  details   String?  @db.Text
+  ipAddress String?
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, module, action])
+}
+
+model Lead {
+  id          String          @id @default(cuid())
+  tenantId    String
+  name        String
+  phone       String
+  email       String?
+  location    String?
+  status      LeadStatus      @default(NEW)
+  temperature LeadTemperature @default(WARM)
+  estimatedValue Decimal?     @db.Decimal(12, 2)
+  source      String?
+  whatsappOptIn Boolean @default(false)
+  calendarEventId String?
+  ownerName   String?
+  nextFollowUp DateTime?
+  notes       String?         @db.Text
+  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  activities  LeadActivity[]
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([tenantId, status])
+  @@index([tenantId, phone])
+}
+
+model LeadActivity {
+  id        String   @id @default(cuid())
+  tenantId  String
+  leadId    String
+  type      String
+  summary   String
+  createdBy String?
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([leadId])
+  @@index([tenantId])
+}
+
+model Customer {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  phone     String
+  email     String?
+  gstin     String?
+  whatsappOptIn Boolean @default(false)
+  address   String?
+  city      String?
+  state     String?
+  notes     String?  @db.Text
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  sites     CustomerSite[]
+  quotations Quotation[]
+  projects  Project[]
+  invoices  Invoice[]
+  tickets   ServiceTicket[]
+  amcContracts AmcContract[]
+  warrantyClaims WarrantyClaim[]
+  portalUsers User[]
+  documents Document[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId, phone])
+  @@index([tenantId])
+}
+
+model CustomerSite {
+  id         String   @id @default(cuid())
+  customerId String
+  name       String
+  address    String
+  latitude   Decimal? @db.Decimal(10, 7)
+  longitude  Decimal? @db.Decimal(10, 7)
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  surveys    SiteSurvey[]
+  createdAt  DateTime @default(now())
+
+  @@index([customerId])
+}
+
+model SiteSurvey {
+  id          String   @id @default(cuid())
+  tenantId    String
+  siteId      String?
+  leadId      String?
+  surveyedBy  String?
+  status      String   @default("SCHEDULED")
+  latitude    Decimal? @db.Decimal(10, 7)
+  longitude   Decimal? @db.Decimal(10, 7)
+  roofAreaSqFt Decimal? @db.Decimal(10, 2)
+  shadeLossPercent Decimal @default(0) @db.Decimal(5, 2)
+  monthlyUnits Decimal? @db.Decimal(10, 2)
+  monthlyBill  Decimal? @db.Decimal(12, 2)
+  systemType  String   @default("ON_GRID")
+  recommendedKw Decimal? @db.Decimal(8, 2)
+  notes       String?  @db.Text
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  site        CustomerSite? @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  solarDesign SolarDesign[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([siteId])
+}
+
+model SolarDesign {
+  id        String   @id @default(cuid())
+  surveyId  String
+  capacityKw Decimal @db.Decimal(8, 2)
+  panelCount Int
+  panelWatt  Int
+  inverterKw Decimal @db.Decimal(8, 2)
+  batteryKwh Decimal? @db.Decimal(8, 2)
+  annualGenerationKwh Decimal? @db.Decimal(12, 2)
+  estimatedCost Decimal? @db.Decimal(12, 2)
+  survey    SiteSurvey @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  bomItems BomItem[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([surveyId])
+}
+
+model Product {
+  id        String   @id @default(cuid())
+  tenantId  String
+  sku       String
+  name      String
+  category  String
+  brand     String?
+  unit      String   @default("pcs")
+  salePrice Decimal  @db.Decimal(12, 2)
+  costPrice Decimal  @db.Decimal(12, 2)
+  gstPercent Decimal @default(18) @db.Decimal(5, 2)
+  warrantyMonths Int @default(0)
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  stock     InventoryStock[]
+  purchaseOrderItems PurchaseOrderItem[]
+  bomItems BomItem[]
+  rfqs RequestForQuote[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, sku])
+  @@index([tenantId])
+}
+
+model Quotation {
+  id         String   @id @default(cuid())
+  tenantId   String
+  customerId String?
+  number     String
+  status     String   @default("DRAFT")
+  subtotal   Decimal  @default(0) @db.Decimal(12, 2)
+  discount   Decimal  @default(0) @db.Decimal(12, 2)
+  gstAmount  Decimal  @default(0) @db.Decimal(12, 2)
+  total      Decimal  @default(0) @db.Decimal(12, 2)
+  validUntil DateTime?
+  notes      String?  @db.Text
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  items      QuotationItem[]
+  salesOrders SalesOrder[]
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([tenantId, number])
+  @@index([tenantId])
+}
+
+model QuotationItem {
+  id          String    @id @default(cuid())
+  quotationId String
+  description String
+  quantity    Decimal   @db.Decimal(10, 2)
+  unitPrice   Decimal   @db.Decimal(12, 2)
+  gstPercent  Decimal   @db.Decimal(5, 2)
+  lineTotal   Decimal   @db.Decimal(12, 2)
+  quotation   Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+
+  @@index([quotationId])
+}
+
+model SalesOrder {
+  id          String   @id @default(cuid())
+  tenantId    String
+  quotationId String?
+  number      String
+  status      String   @default("CONFIRMED")
+  total       Decimal  @db.Decimal(12, 2)
+  quotation   Quotation? @relation(fields: [quotationId], references: [id], onDelete: SetNull)
+  projects    Project[]
+  createdAt   DateTime @default(now())
+
+  @@unique([tenantId, number])
+  @@index([tenantId])
+}
+
+model Project {
+  id           String        @id @default(cuid())
+  tenantId     String
+  customerId   String?
+  salesOrderId String?
+  number       String
+  name         String
+  capacityKw   Decimal?      @db.Decimal(8, 2)
+  status       ProjectStatus @default(PLANNED)
+  progress     Int           @default(0)
+  startDate    DateTime?
+  targetDate   DateTime?
+  budget       Decimal?      @db.Decimal(12, 2)
+  actualCost   Decimal       @default(0) @db.Decimal(12, 2)
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  customer     Customer?     @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  salesOrder   SalesOrder?   @relation(fields: [salesOrderId], references: [id], onDelete: SetNull)
+  tasks        ProjectTask[]
+  milestones   ProjectMilestone[]
+  expenses     Expense[]
+  installations Installation[]
+  netMeteringApplications NetMeteringApplication[]
+  documents Document[]
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@unique([tenantId, number])
+  @@index([tenantId, status])
+}
+
+model ProjectTask {
+  id        String   @id @default(cuid())
+  projectId String
+  title     String
+  assignee  String?
+  status    String   @default("TODO")
+  dueDate   DateTime?
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([projectId])
+}
+
+model ProjectMilestone {
+  id        String   @id @default(cuid())
+  projectId String
+  title     String
+  dueDate   DateTime?
+  isComplete Boolean @default(false)
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+model Vendor {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  contactName String?
+  phone     String?
+  email     String?
+  gstin     String?
+  address   String?
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  purchaseOrders PurchaseOrder[]
+  rfqs RequestForQuote[]
+  createdAt DateTime @default(now())
+
+  @@index([tenantId])
+}
+
+model PurchaseOrder {
+  id        String   @id @default(cuid())
+  tenantId  String
+  vendorId  String
+  number    String
+  status    String   @default("DRAFT")
+  subtotal  Decimal  @db.Decimal(12, 2)
+  gstAmount Decimal  @db.Decimal(12, 2)
+  total     Decimal  @db.Decimal(12, 2)
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  vendor    Vendor   @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  receipts  GoodsReceipt[]
+  items PurchaseOrderItem[]
+  createdAt DateTime @default(now())
+
+  @@unique([tenantId, number])
+  @@index([tenantId])
+  @@index([vendorId])
+}
+
+model PurchaseOrderItem {
+  id String @id @default(cuid())
+  purchaseOrderId String
+  productId String
+  quantity Decimal @db.Decimal(10, 2)
+  receivedQuantity Decimal @default(0) @db.Decimal(10, 2)
+  unitPrice Decimal @db.Decimal(12, 2)
+  gstPercent Decimal @db.Decimal(5, 2)
+  lineTotal Decimal @db.Decimal(12, 2)
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  receiptItems GoodsReceiptItem[]
+  @@index([purchaseOrderId])
+  @@index([productId])
+}
+
+model GoodsReceipt {
+  id        String   @id @default(cuid())
+  purchaseOrderId String
+  number    String
+  receivedAt DateTime @default(now())
+  status    String   @default("RECEIVED")
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  items GoodsReceiptItem[]
+
+  @@index([purchaseOrderId])
+}
+
+model GoodsReceiptItem {
+  id String @id @default(cuid())
+  goodsReceiptId String
+  purchaseOrderItemId String
+  quantity Decimal @db.Decimal(10, 2)
+  goodsReceipt GoodsReceipt @relation(fields: [goodsReceiptId], references: [id], onDelete: Cascade)
+  purchaseOrderItem PurchaseOrderItem @relation(fields: [purchaseOrderItemId], references: [id], onDelete: Restrict)
+  @@index([goodsReceiptId])
+  @@index([purchaseOrderItemId])
+}
+
+model Warehouse {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  code      String
+  address   String?
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  stock     InventoryStock[]
+  createdAt DateTime @default(now())
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+}
+
+model InventoryStock {
+  id          String    @id @default(cuid())
+  warehouseId String
+  productId   String
+  quantity    Decimal   @default(0) @db.Decimal(12, 2)
+  reorderLevel Decimal  @default(0) @db.Decimal(12, 2)
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  serialNumbers SerialNumber[]
+  transactions InventoryTransaction[]
+
+  @@unique([warehouseId, productId])
+  @@index([productId])
+}
+
+model SerialNumber {
+  id        String   @id @default(cuid())
+  stockId   String
+  serial    String
+  status    String   @default("AVAILABLE")
+  warrantyUntil DateTime?
+  stock     InventoryStock @relation(fields: [stockId], references: [id], onDelete: Cascade)
+  warrantyClaims WarrantyClaim[]
+
+  @@unique([stockId, serial])
+  @@index([serial])
+}
+
+model Installation {
+  id          String   @id @default(cuid())
+  projectId   String
+  number      String
+  scheduledAt DateTime?
+  technician  String?
+  status      String   @default("SCHEDULED")
+  qcStatus    String   @default("PENDING")
+  checklist Json?
+  customerSignOff Boolean @default(false)
+  discomApplication String?
+  subsidyStatus String @default("NOT_APPLIED")
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+
+  @@unique([projectId, number])
+  @@index([projectId])
+}
+
+model Invoice {
+  id         String        @id @default(cuid())
+  tenantId   String
+  customerId String?
+  number     String
+  issueDate  DateTime      @default(now())
+  dueDate    DateTime?
+  subtotal   Decimal       @db.Decimal(12, 2)
+  gstAmount  Decimal       @db.Decimal(12, 2)
+  total      Decimal       @db.Decimal(12, 2)
+  paidAmount Decimal       @default(0) @db.Decimal(12, 2)
+  status     InvoiceStatus @default(DRAFT)
+  tenant     Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  customer   Customer?     @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  payments   Payment[]
+  refunds    Refund[]
+  createdAt  DateTime      @default(now())
+
+  @@unique([tenantId, number])
+  @@index([tenantId, status])
+}
+
+model Payment {
+  id        String   @id @default(cuid())
+  invoiceId String
+  amount    Decimal  @db.Decimal(12, 2)
+  method    String
+  reference String?
+  paidAt    DateTime @default(now())
+  invoice   Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+}
+
+model Expense {
+  id        String   @id @default(cuid())
+  tenantId  String?
+  projectId String?
+  category  String
+  description String?
+  amount    Decimal  @db.Decimal(12, 2)
+  expenseDate DateTime @default(now())
+  tenant    Tenant?  @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  createdAt DateTime @default(now())
+
+  @@index([projectId])
+  @@index([tenantId])
+}
+
+model ServiceTicket {
+  id        String       @id @default(cuid())
+  tenantId  String
+  customerId String?
+  number    String
+  subject   String
+  description String?     @db.Text
+  privacyAcknowledgedAt DateTime?
+  priority  String       @default("MEDIUM")
+  status    TicketStatus @default(OPEN)
+  assignee  String?
+  slaDueAt  DateTime?
+  tenant    Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  customer  Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  visits    ServiceVisit[]
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@unique([tenantId, number])
+  @@index([tenantId, status])
+}
+
+model ServiceVisit {
+  id        String   @id @default(cuid())
+  ticketId  String
+  scheduledAt DateTime
+  technician String?
+  status    String   @default("SCHEDULED")
+  notes     String?  @db.Text
+  ticket    ServiceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([ticketId])
+}
+
+model InventoryTransaction {
+  id String @id @default(cuid())
+  tenantId String
+  stockId String
+  userId String?
+  type String
+  quantity Decimal @db.Decimal(12, 2)
+  quantityBefore Decimal @db.Decimal(12, 2)
+  quantityAfter Decimal @db.Decimal(12, 2)
+  reference String?
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  stock InventoryStock @relation(fields: [stockId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  @@index([tenantId, createdAt])
+  @@index([stockId])
+}
+
+model AmcContract {
+  id String @id @default(cuid())
+  tenantId String
+  customerId String
+  number String
+  startDate DateTime
+  endDate DateTime
+  amount Decimal @db.Decimal(12, 2)
+  status String @default("ACTIVE")
+  renewalNoticeDays Int @default(30)
+  notes String? @db.Text
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([tenantId, number])
+  @@index([tenantId, endDate])
+  @@index([customerId])
+}
+
+model WarrantyClaim {
+  id String @id @default(cuid())
+  tenantId String
+  customerId String
+  serialNumberId String?
+  number String
+  issue String @db.Text
+  status String @default("OPEN")
+  filedAt DateTime @default(now())
+  resolvedAt DateTime?
+  resolution String? @db.Text
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  serialNumber SerialNumber? @relation(fields: [serialNumberId], references: [id], onDelete: SetNull)
+  @@unique([tenantId, number])
+  @@index([tenantId, status])
+}
+
+model NetMeteringApplication {
+  id String @id @default(cuid())
+  tenantId String
+  projectId String
+  discom String
+  applicationNumber String?
+  status String @default("DRAFT")
+  submittedAt DateTime?
+  approvedAt DateTime?
+  subsidyStatus String @default("NOT_APPLIED")
+  subsidyAmount Decimal? @db.Decimal(12, 2)
+  notes String? @db.Text
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([tenantId, status])
+  @@index([projectId])
+}
+
+model BomItem {
+  id String @id @default(cuid())
+  designId String
+  productId String?
+  description String
+  quantity Decimal @db.Decimal(10, 2)
+  unitPrice Decimal @db.Decimal(12, 2)
+  gstPercent Decimal @db.Decimal(5, 2)
+  design SolarDesign @relation(fields: [designId], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  @@index([designId])
+}
+
+model Notification {
+  id String @id @default(cuid())
+  tenantId String
+  userId String?
+  title String
+  body String
+  type String
+  scheduledAt DateTime?
+  readAt DateTime?
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt DateTime @default(now())
+  @@index([tenantId, scheduledAt])
+  @@index([userId, readAt])
+}
+
+model RequestForQuote {
+  id String @id @default(cuid())
+  tenantId String
+  vendorId String
+  productId String
+  number String
+  quantity Decimal @db.Decimal(10, 2)
+  requiredBy DateTime?
+  quotedPrice Decimal? @db.Decimal(12, 2)
+  quoteGstPercent Decimal? @db.Decimal(5, 2)
+  validUntil DateTime?
+  status String @default("DRAFT")
+  notes String? @db.Text
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([tenantId, number])
+  @@index([tenantId, status])
+  @@index([vendorId])
+}
+
+model Refund {
+  id String @id @default(cuid())
+  tenantId String
+  invoiceId String
+  amount Decimal @db.Decimal(12, 2)
+  reason String @db.Text
+  method String @default("ORIGINAL_METHOD")
+  reference String?
+  status String @default("PROCESSED")
+  createdAt DateTime @default(now())
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  @@index([tenantId, createdAt])
+  @@index([invoiceId])
+}
+
+model Document {
+  id String @id @default(cuid())
+  tenantId String
+  uploadedBy String?
+  customerId String?
+  projectId String?
+  originalName String
+  mimeType String
+  sizeBytes Int
+  storageKey String @unique
+  driveFileId String?
+  createdAt DateTime @default(now())
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  @@index([tenantId, createdAt])
+  @@index([customerId])
+  @@index([projectId])
 }

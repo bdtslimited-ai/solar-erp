@@ -17,7 +17,7 @@ const adapter = new PrismaMariaDb({
   user: decodeURIComponent(url.username),
   password: decodeURIComponent(url.password),
   database: url.pathname.replace(/^\//, ""),
-  connectionLimit: 5,
+  connectionLimit: 20,
 });
 
 export const prisma = new PrismaClient({ adapter });
